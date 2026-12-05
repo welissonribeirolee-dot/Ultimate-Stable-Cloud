@@ -1,0 +1,40 @@
+name: Publish cloud smoke-test pack
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/pack.yml']
+permissions:
+  contents: write
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify PCK
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip
+          mv Godot_v4.3-stable_linux.x86_64 godot
+          mkdir -p smoke
+          printf 'config_version=5\n[application]\nconfig/name="Cloud Smoke Test"\n' > smoke/project.godot
+          cat > smoke/build.gd <<'EOF'
+          extends SceneTree
+          func _initialize():
+              var p := PCKPacker.new()
+              assert(p.pck_start("cloud_test.pck")==OK)
+              assert(p.add_file("res://cloud_content/test_v1.txt","marker.txt")==OK)
+              assert(p.flush()==OK)
+              assert(ProjectSettings.load_resource_pack("cloud_test.pck",false))
+              assert(FileAccess.get_file_as_string("res://cloud_content/test_v1.txt").strip_edges()=="Ultimate Stable Cloud v1")
+              quit()
+          EOF
+          printf 'Ultimate Stable Cloud v1\n' > marker.txt
+          ./godot --headless --path smoke --script build.gd
+          test -s cloud_test.pck
+          python3 -c 'import hashlib,json,pathlib; p=pathlib.Path("cloud_test.pck"); print(json.dumps({"schema":1,"game":"Ultimate Stable 3D","packs":[{"id":"cloud_test_v1","url":"https://github.com/welissonribeirolee-dot/Ultimate-Stable-Cloud/releases/download/cloud-test-v1/cloud_test.pck","bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}]},indent=2))' > catalog.json
+      - name: Publish test pack and catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view cloud-test-v1 >/dev/null 2>&1 || gh release create cloud-test-v1 --title "Cloud connectivity test" --notes "Non-graphical test pack only."
+          gh release upload cloud-test-v1 cloud_test.pck catalog.json --clobber
